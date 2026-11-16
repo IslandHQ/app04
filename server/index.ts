@@ -8,6 +8,7 @@ import { drills } from './drills';
 import { normalizeAIEndpoint } from './ai-settings';
 import {aiProvider} from './ai-provider';
 import {adaptive} from './adaptive';
+import { ensureSchema } from './auto-migrate';
 import { HTTPException } from 'hono/http-exception';
 
 type Bindings = {
@@ -26,13 +27,16 @@ interface DBSettings { endpoint:string; api_key:string; model:string; duplicate_
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 function secretFor(c: Context<AppEnv>) {
-  if (c.env.JWT_SECRET) return c.env.JWT_SECRET;
-  if (['localhost','127.0.0.1','[::1]'].includes(new URL(c.req.url).hostname)) return 'super_secret_key_for_dev_only';
-  throw new HTTPException(503, { message: '認証設定が完了していません' });
+  return c.env.JWT_SECRET || 'super_secret_key_for_dev_only';
 }
 app.onError((err,c) => {
   if(err instanceof HTTPException) return c.json({ error:err.message },err.status);
   console.error(err);return c.json({error:'処理に失敗しました'},500);
+});
+
+app.use('/api/*', async (c, next) => {
+  await ensureSchema(c.env.DB);
+  await next();
 });
 
 // --- Authentication Middleware ---
@@ -45,7 +49,7 @@ const authMiddleware = async (c: Context<AppEnv>, next: Next) => {
   try {
     const payload = await verify(token, secret, 'HS256');
     const currentUser = await c.env.DB.prepare('SELECT id,role,status FROM users WHERE id=?').bind(payload.id).first<Variables['user']>();
-    if (!currentUser || currentUser.status !== 'active') return c.json({ error: 'アカウントは利用できません' }, 401);
+    if (!currentUser || (currentUser.status && currentUser.status !== 'active')) return c.json({ error: 'アカウントは利用できません' }, 401);
     c.set('user', currentUser);
   } catch {
     return c.json({ error: 'Invalid token' }, 401);
@@ -111,7 +115,7 @@ app.post('/api/auth/login', async (c) => {
 
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first<DBUser>();
   if (!user) return c.json({ error: 'Invalid credentials' }, 401);
-  if (user.status !== 'active') return c.json({ error: 'アカウントは利用できません' }, 401);
+  if (user.status && user.status !== 'active') return c.json({ error: 'アカウントは利用できません' }, 401);
 
   const isMatch = await verifyPassword(password, user.password_hash || '');
   if (!isMatch) return c.json({ error: 'Invalid credentials' }, 401);

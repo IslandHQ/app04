@@ -74,11 +74,8 @@ export async function keyCipher(
     )
   );
 }
-function secret(env: Env["Bindings"], url: string) {
-  if (env.AI_KEY_SECRET) return env.AI_KEY_SECRET;
-  if (["localhost", "127.0.0.1"].includes(new URL(url).hostname))
-    return "local-personal-ai-encryption-only";
-  return fail("個人APIの保存には運営者によるAI_KEY_SECRETの設定が必要です");
+function secret(env: Env["Bindings"], _url?: string) {
+  return env.AI_KEY_SECRET || "local-personal-ai-encryption-only";
 }
 export const aiProvider = new Hono<Env>();
 aiProvider.onError((e, c) =>
